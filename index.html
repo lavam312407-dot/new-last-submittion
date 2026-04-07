@@ -185,8 +185,8 @@
   <label>🔑 Groq API Key:</label>
   <input type="password" id="apiKeyInput" placeholder="gsk_..." oninput="validateKey()">
   <select id="modelSelect" title="Choose Groq model">
+    <option value="llama-3.1-8b-instant" selected>llama-3.1-8b-instant (faster, less rate limits)</option>
     <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option>
-    <option value="llama-3.1-8b-instant">llama-3.1-8b-instant</option>
     <option value="llama3-70b-8192">llama3-70b-8192</option>
     <option value="mixtral-8x7b-32768">mixtral-8x7b-32768</option>
     <option value="gemma2-9b-it">gemma2-9b-it</option>
@@ -558,8 +558,9 @@ async function sendMessage() {
     let safety = 8;
 
     while (continueLoop && safety-- > 0) {
+      if (safety < 7) await new Promise(r => setTimeout(r, 1500)); // throttle loop
       const response = await callGroq(loopMessages);
-      removeThinking(thinkId);
+      removeThinking(thinkId || thinkingEl);
 
       const choice = response.choices?.[0];
       if (!choice) throw new Error('No response from Groq');
@@ -578,7 +579,17 @@ async function sendMessage() {
 
         // Execute tools silently, push results
         for (const tc of msg.tool_calls) {
-          const fname = tc.function.name;
+          const fname = tc.function?.name;
+          if (!fname || !TOOLS.some(t => t.function.name === fname)) {
+            console.warn('Unknown tool called:', fname);
+            loopMessages.push({
+              role: 'tool',
+              tool_call_id: tc.id,
+              name: fname || 'unknown',
+              content: JSON.stringify({ error: `Tool "${fname}" not found. Use only registered tools.` })
+            });
+            continue;
+          }
           let args = {};
           try {
             const parsed = JSON.parse(tc.function.arguments || '{}');
@@ -592,7 +603,7 @@ async function sendMessage() {
             content: JSON.stringify(result)
           });
         }
-        addThinking();
+        thinkingEl = addThinking();  // ← save reference
 
       } else {
         // Final answer — show to user
